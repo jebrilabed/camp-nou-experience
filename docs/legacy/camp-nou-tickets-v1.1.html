@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spotify Camp Nou — Ticket Booking (Prototype v1.1)</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<style>
+:root{--bg:#070b16;--panel:rgba(10,15,30,.84);--tx:#e8ecf5;--mut:#8b95ad;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body,#root{height:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;overflow:hidden}
+.h{font-family:'Barlow Condensed','Arial Narrow',sans-serif;letter-spacing:.03em;text-transform:uppercase}
+.glass{background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09)}
+canvas{display:block;touch-action:none}
+input{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:10px 12px;width:100%;color:#fff;outline:none}
+input:focus{border-color:#edbb00}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/framer-motion@10.16.4/dist/framer-motion.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script type="text/babel" data-presets="typescript,react">
+const {useState,useRef,useEffect,useMemo}:any=React;
+const FM:any=(window as any).Motion||(window as any).FramerMotion;
+const strip=(p:any)=>{const {initial,animate,exit,transition,variants,whileHover,whileTap,layout,...r}=p;return r};
+const M:any=(FM&&FM.motion)||{div:(p:any)=><div {...strip(p)}/>,button:(p:any)=><button {...strip(p)}/>};
+const AP:any=(FM&&FM.AnimatePresence)||(({children}:any)=>children);
+
+/* ---------- Mock data ---------- */
+interface Match{id:string;comp:string;away:string;date:string;mult:number;demand:number}
+const MATCHES:Match[]=[
+{id:'m1',comp:'La Liga',away:'Real Madrid',date:'Sat 20 Dec 2026 · 21:00',mult:1.9,demand:.93},
+{id:'m2',comp:'UEFA Champions League',away:'Bayern München',date:'Wed 10 Feb 2027 · 21:00',mult:1.6,demand:.85},
+{id:'m3',comp:'La Liga',away:'Atlético de Madrid',date:'Sun 21 Feb 2027 · 18:30',mult:1.25,demand:.7},
+{id:'m4',comp:'Copa del Rey',away:'Athletic Club',date:'Thu 4 Mar 2027 · 21:30',mult:.9,demand:.45},
+{id:'m5',comp:'La Liga',away:'Sevilla FC',date:'Sat 20 Mar 2027 · 16:15',mult:.85,demand:.38}];
+const TI=[{d0:8,d1:30,y0:2,y1:16,c:0x1a5fc4,n:'Lower ring',b:185},{d0:34,d1:54,y0:22,y1:38,c:0xa51c4f,n:'Middle ring',b:120},{d0:58,d1:80,y0:44,y1:66,c:0x1b4a96,n:'Upper ring',b:70}];
+const ZN=['Gol Nord','Tribuna','Tribuna','Tribuna','Tribuna','Gol Sud','Gol Sud','Lateral','Lateral','Lateral','Lateral','Gol Nord'];
+const ZM:any={Tribuna:1.3,Lateral:1,'Gol Nord':.8,'Gol Sud':.8};
+const R=12,C=16,FEE=4;
+const h=(s:string)=>{let x=2166136261;for(let i=0;i<s.length;i++){x^=s.charCodeAt(i);x=Math.imul(x,16777619)}x^=x>>>13;x=Math.imul(x,1274126177);return(((x^(x>>>16))>>>0)%1000)/1000};
+const tk=(m:Match,id:number,r:number,s:number)=>h(m.id+id)<m.demand*.12||h(m.id+id+'-'+r+'-'+s)<m.demand*[1,.88,.72][Math.floor(id/100)-1];
+const MS=(m:Match)=>{const o:any={};for(let t=0;t<3;t++)for(let i=0;i<12;i++){const id=(t+1)*100+i+1;let free=0;for(let r=0;r<R;r++)for(let s=0;s<C;s++)if(!tk(m,id,r,s))free++;
+const cen=[2,3,8,9].includes(i);o[id]={id,t,i,zone:ZN[i],price:Math.round(TI[t].b*ZM[ZN[i]]*m.mult*(cen?1.12:1)/5)*5,free}}return o};
+
+/* ---------- Procedural stadium geometry (PLACEHOLDER, not the official model) ---------- */
+const A=52.5,B=34,N=4;
+const lin=(h:number)=>new THREE.Color(h).convertSRGBToLinear();
+const spw=(c:number,e:number)=>Math.sign(c)*Math.pow(Math.abs(c),e);
+const pt=(th:number,d:number,y:number)=>new THREE.Vector3((A+d)*spw(Math.cos(th),2/N),y,(B+d)*spw(Math.sin(th),2/N));
+const seatPos=(id:number,r:number,s:number)=>{const T=TI[Math.floor(id/100)-1],i=id%100-1,a0=i*Math.PI/6,a1=a0+Math.PI/6*.9,v=(r+.5)/R;return pt(a0+(a1-a0)*(s+.5)/C,T.d0+(T.d1-T.d0)*v,T.y0+(T.y1-T.y0)*v+.4)};
+const sv=(id:number,r:number,s:number)=>({p:seatPos(id,r,s).add(new THREE.Vector3(0,1.2,0)),t:new THREE.Vector3(0,2,0),seat:true,auto:false});
+const VW=[
+{n:'Overview',v:()=>({p:new THREE.Vector3(0,135,190),t:new THREE.Vector3(0,8,0),seat:false,auto:true})},
+{n:'Pitchside',v:()=>({p:new THREE.Vector3(-14,1.8,38),t:new THREE.Vector3(30,2,-6),seat:true,auto:false})},
+{n:'Behind goal',v:()=>({p:new THREE.Vector3(-61,4,2),t:new THREE.Vector3(20,3,0),seat:true,auto:false})},
+{n:'Tribuna',v:()=>sv(203,5,8)},{n:'Gol Sud',v:()=>sv(106,6,8)},{n:'Upper tier',v:()=>sv(303,6,8)}];
+const focus=(id:number)=>{const c=seatPos(id,6,8),d=new THREE.Vector3(-c.x,0,-c.z).normalize(),p=c.clone().addScaledVector(d,45);p.y=c.y+30;return{p,t:c,seat:false,auto:false}};
+
+function grid(f:any,nu:number,nv:number,ru=1,rv=1){const P:number[]=[],U:number[]=[],I:number[]=[];
+for(let j=0;j<=nv;j++)for(let i=0;i<=nu;i++){const p=f(i/nu,j/nv);P.push(p.x,p.y,p.z);U.push(i/nu*ru,j/nv*rv)}
+for(let j=0;j<nv;j++)for(let i=0;i<nu;i++){const a=j*(nu+1)+i,b=a+1,c=a+nu+1,d=c+1;I.push(a,c,b,b,c,d)}
+const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();return g}
+
+function Stadium({api,cb}:any){
+const ref=useRef(null);
+useEffect(()=>{
+const el:any=ref.current;let raf=0,r:any;
+try{r=new THREE.WebGLRenderer({antialias:true})}catch(e){el.textContent='WebGL is not available in this browser.';return}
+r.outputEncoding=THREE.sRGBEncoding;r.setPixelRatio(Math.min(window.devicePixelRatio,2));r.setSize(el.clientWidth,el.clientHeight);el.appendChild(r.domElement);
+const sc=new THREE.Scene();sc.background=lin(0x070b16);sc.fog=new THREE.Fog(lin(0x070b16),280,560);
+const cam=new THREE.PerspectiveCamera(50,el.clientWidth/el.clientHeight,.5,1200);
+sc.add(new THREE.HemisphereLight(lin(0xbcd0ff),lin(0x1a1020),.95));
+const sun=new THREE.DirectionalLight(0xffffff,.75);sun.position.set(60,160,40);sc.add(sun);
+const gr=new THREE.Mesh(new THREE.CircleGeometry(420,64),new THREE.MeshLambertMaterial({color:lin(0x0b1020)}));gr.rotation.x=-Math.PI/2;gr.position.y=-.1;sc.add(gr);
+// pitch 105 x 68 m
+const cv=document.createElement('canvas');cv.width=1050;cv.height=680;const g:any=cv.getContext('2d');
+for(let i=0;i<14;i++){g.fillStyle=i%2?'#2c8236':'#359a40';g.fillRect(i*75,0,75,680)}
+g.strokeStyle='#fff';g.lineWidth=3;g.strokeRect(10,10,1030,660);g.beginPath();g.moveTo(525,10);g.lineTo(525,670);g.stroke();g.beginPath();g.arc(525,340,91,0,7);g.stroke();
+g.strokeRect(10,138,165,404);g.strokeRect(10,238,55,204);g.strokeRect(875,138,165,404);g.strokeRect(985,238,55,204);
+const pt1=new THREE.CanvasTexture(cv);pt1.encoding=THREE.sRGBEncoding;const pitch=new THREE.Mesh(new THREE.PlaneGeometry(105,68),new THREE.MeshLambertMaterial({map:pt1}));pitch.rotation.x=-Math.PI/2;sc.add(pitch);
+[-1,1].forEach(s=>{const e=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2,2.44,7.32)),new THREE.LineBasicMaterial({color:0xffffff}));e.position.set(s*53.5,1.22,0);sc.add(e)});
+// seat texture
+const c2=document.createElement('canvas');c2.width=c2.height=32;const x:any=c2.getContext('2d');x.fillStyle='#7d869b';x.fillRect(0,0,32,32);x.fillStyle='#fff';x.fillRect(6,5,20,17);x.fillRect(6,24,20,5);
+const tex=new THREE.CanvasTexture(c2);tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.anisotropy=4;tex.encoding=THREE.sRGBEncoding;
+// seating sections
+const secs:any[]=[];
+TI.forEach((T,t)=>{for(let i=0;i<12;i++){const a0=i*Math.PI/6,a1=a0+Math.PI/6*.9;
+const m:any=new THREE.Mesh(grid((u:number,v:number)=>pt(a0+(a1-a0)*u,T.d0+(T.d1-T.d0)*v,T.y0+(T.y1-T.y0)*v),6,R,C,R),new THREE.MeshLambertMaterial({color:lin(T.c),map:tex,side:THREE.DoubleSide}));
+m.userData={id:(t+1)*100+i+1,t,i};sc.add(m);secs.push(m)}});
+const ring=(d:number,y0:number,y1:number,col:number,basic?:boolean)=>{const M2:any=basic?THREE.MeshBasicMaterial:THREE.MeshLambertMaterial;sc.add(new THREE.Mesh(grid((u:number,v:number)=>pt(u*Math.PI*2,d,y0+(y1-y0)*v),96,1),new M2({color:lin(col),side:THREE.DoubleSide})))};
+TI.forEach(T=>{ring(T.d0,0,T.y0,0x161d2e);ring(T.d1,0,T.y1+.5,0x161d2e)});
+ring(80.5,0,67,0x25304a);ring(80.8,58,60.5,0x2a7de1,true);
+const roof=new THREE.Mesh(grid((u:number,v:number)=>pt(u*Math.PI*2,84-v*48,70+v*10),96,1),new THREE.MeshLambertMaterial({color:lin(0xaab8d8),transparent:true,opacity:.26,side:THREE.DoubleSide,depthWrite:false}));sc.add(roof);
+[.785,2.356,3.927,5.498].forEach(a=>{const b=pt(a,94,0);const m=new THREE.Mesh(new THREE.CylinderGeometry(.8,1.2,92,8),new THREE.MeshLambertMaterial({color:lin(0x39425a)}));m.position.set(b.x,46,b.z);sc.add(m);
+const hd=new THREE.Mesh(new THREE.BoxGeometry(9,4,2),new THREE.MeshBasicMaterial({color:lin(0xfff6d8)}));hd.position.set(b.x,93,b.z);hd.lookAt(0,60,0);sc.add(hd)});
+const mk=new THREE.Group();sc.add(mk);
+// state + controls
+const S:any={pos:new THREE.Vector3(0,300,380),tgt:new THREE.Vector3(0,8,0),seat:false,auto:false,tw:null,sel:0,hov:0,st:{}};
+const paint=()=>secs.forEach(m=>{const d=m.userData,s=S.st[d.id]||'ok',sel=d.id===S.sel;m.material.color.copy(lin(sel?0xedbb00:s==='sold'?0x353b4a:TI[d.t].c));m.material.emissive.copy(lin(d.id===S.hov?0x2a5aa8:s==='low'&&!sel?0x2a1600:0))});
+api.current={
+fly(v:any,dur=1700){S.tw={t0:performance.now(),dur,p0:S.pos.clone(),p1:v.p,g0:S.tgt.clone(),g1:v.t,f0:cam.fov,f1:v.seat?62:50,auto:v.auto};S.seat=v.seat;S.auto=false},
+status(st:any){S.st=st;paint()},sel(id:number){S.sel=id;paint()},roof(b:boolean){roof.visible=b},
+marks(ps:any[]){while(mk.children.length)mk.remove(mk.children[0]);ps.forEach(p=>{const s=new THREE.Mesh(new THREE.SphereGeometry(.9,12,12),new THREE.MeshBasicMaterial({color:lin(0xff2d55)}));s.position.copy(p).add(new THREE.Vector3(0,.8,0));mk.add(s)})}};
+let drag=false,moved=0,lx=0,ly=0;const up=new THREE.Vector3(0,1,0),rc=new THREE.Raycaster(),cl=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
+const hit=(e:any)=>{const b=r.domElement.getBoundingClientRect();rc.setFromCamera(new THREE.Vector2((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1),cam);const i=rc.intersectObjects(secs)[0];return i?i.object.userData.id:0};
+const dom=r.domElement;
+dom.onpointerdown=(e:any)=>{drag=true;moved=0;lx=e.clientX;ly=e.clientY;S.auto=false;S.tw=null;dom.setPointerCapture(e.pointerId)};
+dom.onpointermove=(e:any)=>{if(drag){const dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+const a=S.seat?S.pos:S.tgt,b=S.seat?S.tgt:S.pos,sp=new THREE.Spherical().setFromVector3(b.clone().sub(a));
+if(S.seat){sp.theta+=dx*.004;sp.phi=cl(sp.phi-dy*.004,.8,2.4)}else{sp.theta-=dx*.006;sp.phi=cl(sp.phi-dy*.006,.12,1.45)}
+b.copy(a).add(new THREE.Vector3().setFromSpherical(sp))}
+else{const id=hit(e);if(id!==S.hov){S.hov=id;paint()}dom.style.cursor=id?'pointer':'grab';cb.current.hover(id,e.clientX,e.clientY)}};
+dom.onpointerup=(e:any)=>{drag=false;if(moved<5){const id=hit(e);if(id)cb.current.pick(id)}};
+dom.onpointerleave=()=>{if(S.hov){S.hov=0;paint();cb.current.hover(0,0,0)}};
+dom.addEventListener('wheel',(e:any)=>{e.preventDefault();S.auto=false;if(S.seat){cam.fov=cl(cam.fov+e.deltaY*.03,25,80);cam.updateProjectionMatrix()}else{const o=S.pos.clone().sub(S.tgt);o.setLength(cl(o.length()*(1+e.deltaY*.001),20,360));S.pos.copy(S.tgt).add(o)}},{passive:false});
+const rs=new ResizeObserver(()=>{r.setSize(el.clientWidth,el.clientHeight);cam.aspect=el.clientWidth/el.clientHeight;cam.updateProjectionMatrix()});rs.observe(el);
+const loop=()=>{raf=requestAnimationFrame(loop);const w=S.tw;
+if(w){const k=Math.min(1,(performance.now()-w.t0)/w.dur),e=k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2;S.pos.lerpVectors(w.p0,w.p1,e);S.tgt.lerpVectors(w.g0,w.g1,e);cam.fov=w.f0+(w.f1-w.f0)*e;cam.updateProjectionMatrix();if(k>=1){S.auto=!!w.auto;S.tw=null}}
+if(S.auto){const o=S.pos.clone().sub(S.tgt).applyAxisAngle(up,.0013);S.pos.copy(S.tgt).add(o)}
+cam.position.copy(S.pos);cam.lookAt(S.tgt);r.render(sc,cam)};loop();
+return()=>{cancelAnimationFrame(raf);rs.disconnect();r.dispose();el.innerHTML=''}},[]);
+return <div ref={ref} className="absolute inset-0"/>}
+
+/* ---------- UI ---------- */
+const eur=(n:number)=>'€'+n.toLocaleString('en-GB');
+const Btn=({children,onClick,dis,alt}:any)=><M.button whileTap={{scale:.97}} onClick={onClick} disabled={dis} className={'w-full rounded-xl px-4 py-3 font-semibold transition '+(dis?'bg-white/10 text-white/40 cursor-not-allowed':alt?'bg-white/10 hover:bg-white/20':'bg-gradient-to-r from-[#004d98] to-[#a50044] hover:brightness-125')}>{children}</M.button>;
+
+function App(){
+const [step,setStep]=useState(0),[m,setM]=useState(MATCHES[0]),[sel,setSel]=useState(0),[seats,setSeats]=useState([]),[tip,setTip]=useState(null),[roof,setRoof]=useState(true),[view,setView]=useState('Overview'),[f,setF]=useState({name:'',email:'',card:''}),[code,setCode]=useState('');
+const api=useRef(null),cb=useRef({} as any);
+const data=useMemo(()=>MS(m),[m]);
+cb.current={hover:(id:number,x:number,y:number)=>setTip(id?{id,x,y}:null),pick:(id:number)=>{if(step===1){setSel(id);setView('');api.current.fly(focus(id))}}};
+useEffect(()=>{api.current.fly(VW[0].v(),4200)},[]);
+useEffect(()=>{const st:any={};Object.values(data).forEach((s:any)=>st[s.id]=s.free===0?'sold':s.free<40?'low':'ok');api.current.status(st)},[data]);
+useEffect(()=>{api.current.sel(step===1?sel:0)},[sel,step]);
+useEffect(()=>{api.current.roof(roof)},[roof]);
+useEffect(()=>{api.current.marks(step===3?[]:seats.map((s:any)=>seatPos(s.id,s.r,s.s)))},[seats,step]);
+const go=(n:string)=>{setView(n);api.current.fly(VW.find(v=>v.n===n).v(),2000)};
+const start=(mm:Match)=>{setM(mm);setSeats([]);setSel(0);setStep(1);go('Overview')};
+const taken=(id:number,r:number,s:number)=>tk(m,id,r,s);
+const toggle=(r:number,s:number)=>{const k=sel*10000+r*100+s;setSeats((p:any)=>{const ex=p.find((x:any)=>x.k===k);return ex?p.filter((x:any)=>x.k!==k):p.length>=6?p:[...p,{k,id:sel,r,s}]})};
+const price=(id:number)=>data[id].price;
+const sub=seats.reduce((a:number,s:any)=>a+price(s.id),0),fee=seats.length*FEE;
+const label=(id:number)=>data[id].zone+' · '+TI[data[id].t].n+' · '+id;
+const seeSeat=()=>{const s=seats[seats.length-1]||{id:sel,r:5,s:8};setView('');api.current.fly(sv(s.id,s.r,s.s),2200)};
+const ok=f.name.trim().length>1&&/^\S+@\S+\.\S+$/.test(f.email)&&f.card.replace(/\s/g,'').length>=12;
+const pay=()=>{setCode('FCB-'+Math.random().toString(36).slice(2,8).toUpperCase());setStep(3);setSel(0)};
+const S=data[sel],ti=tip?data[(tip as any).id]:null;
+return <div className="relative h-full w-full overflow-hidden">
+<Stadium api={api} cb={cb}/>
+<header className="absolute top-0 inset-x-0 z-10 flex items-center justify-between gap-3 px-4 py-3 bg-gradient-to-b from-black/80 to-transparent pointer-events-none">
+<div className="flex items-center gap-3"><div className="h-9 w-9 rounded-full bg-gradient-to-br from-[#004d98] to-[#a50044] ring-2 ring-[#edbb00]"/><div><div className="h text-xl font-bold leading-none">Spotify Camp Nou</div><div className="text-[11px] text-[var(--mut)]">FC Barcelona · Unofficial ticketing prototype v1.1</div></div></div>
+<div className="hidden sm:flex gap-1 text-xs">{['Match','Seats','Pay','Done'].map((x,i)=><span key={x} className={'rounded-full px-3 py-1 '+(i===step?'bg-[#a50044]':i<step?'bg-[#004d98]':'bg-white/10 text-[var(--mut)]')}>{i+1} · {x}</span>)}</div></header>
+<div className="absolute z-10 left-3 top-16 flex gap-2 overflow-x-auto max-w-[calc(100%-24px)] md:max-w-[55%] pb-1">
+{VW.map(v=><button key={v.n} onClick={()=>go(v.n)} className={'glass whitespace-nowrap rounded-full px-3 py-1.5 text-xs '+(view===v.n?'!bg-[#004d98] !border-[#2a7de1]':'hover:bg-white/10')}>{v.n}</button>)}
+<button onClick={()=>setRoof(!roof)} className="glass whitespace-nowrap rounded-full px-3 py-1.5 text-xs hover:bg-white/10">Roof: {roof?'on':'off'}</button></div>
+<div className="hidden md:block absolute z-10 left-4 bottom-4 glass rounded-xl p-3 text-xs space-y-1 text-[var(--mut)]">
+<div>Drag to rotate · Scroll to zoom · Click a section</div>
+<div className="flex gap-3 pt-1"><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#1a5fc4] mr-1"/>Lower</span><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#a51c4f] mr-1"/>Middle</span><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#1b4a96] mr-1"/>Upper</span><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#edbb00] mr-1"/>Selected</span><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#353b4a] mr-1"/>Sold out</span></div>
+<div className="text-[#edbb00]">Placeholder procedural model — not the official stadium</div></div>
+{ti&&<div className="fixed z-20 pointer-events-none glass rounded-lg px-3 py-2 text-xs" style={{left:(tip as any).x+14,top:(tip as any).y+14}}><b>{label((tip as any).id)}</b><br/>{ti.free===0?'Sold out':ti.free+' seats left · from '+eur(ti.price)}</div>}
+<aside className="glass absolute z-10 bottom-0 inset-x-0 max-h-[55%] md:max-h-none md:inset-x-auto md:right-4 md:top-20 md:bottom-4 md:w-[390px] rounded-t-2xl md:rounded-2xl overflow-y-auto p-4">
+<AP mode="wait"><M.div key={step} initial={{opacity:0,y:14}} animate={{opacity:1,y:0}} exit={{opacity:0}} transition={{duration:.35}}>
+{step===0&&<div className="space-y-3"><h2 className="h text-2xl font-bold">Choose a match</h2>
+{MATCHES.map(mm=><M.button key={mm.id} whileHover={{x:4}} onClick={()=>start(mm)} className="w-full text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 p-3">
+<div className="text-[11px] text-[#edbb00]">{mm.comp}</div><div className="h text-xl font-bold">FC Barcelona <span className="text-[var(--mut)]">vs</span> {mm.away}</div><div className="flex justify-between text-xs text-[var(--mut)]"><span>{mm.date}</span><span>{Math.round((1-mm.demand)*100)}% availability</span></div></M.button>)}
+<p className="text-[11px] text-[var(--mut)] leading-relaxed">Fixtures, prices and seat availability are mock data. The 3D stadium is a procedural placeholder with an approximate three-ring bowl; it is not the official Spotify Camp Nou model.</p></div>}
+{step===1&&<div className="space-y-3">
+<div><div className="text-[11px] text-[#edbb00]">{m.comp} · {m.date}</div><h2 className="h text-xl font-bold">FC Barcelona vs {m.away}</h2></div>
+{!sel?<div className="rounded-xl bg-white/5 p-4 text-sm text-[var(--mut)]">Click a section on the 3D stadium to see its price and free seats. Prices from {eur(Math.min(...Object.values(data).map((s:any)=>s.price)))} to {eur(Math.max(...Object.values(data).map((s:any)=>s.price)))}.</div>
+:<>
+<div className="flex justify-between items-end"><div><div className="h text-lg font-bold">{label(sel)}</div><div className="text-xs text-[var(--mut)]">{S.free===0?'Sold out':S.free+' of '+R*C+' seats free'}</div></div><div className="h text-2xl font-bold text-[#edbb00]">{eur(S.price)}</div></div>
+<div className="text-center text-[10px] tracking-widest text-[var(--mut)]">▼ PITCH ▼</div>
+<div className="grid gap-[3px]" style={{gridTemplateColumns:'repeat('+C+',1fr)'}}>
+{Array.from({length:R*C}).map((_,n)=>{const r=Math.floor(n/C),s=n%C,t=taken(sel,r,s),p=seats.some((x:any)=>x.k===sel*10000+r*100+s);
+return <button key={n} disabled={t} onClick={()=>toggle(r,s)} title={'Row '+(r+1)+' · Seat '+(s+1)} className={'aspect-square rounded-[3px] '+(t?'bg-white/10 cursor-not-allowed':p?'bg-[#edbb00] scale-110':'bg-[#2a6fd6]/70 hover:bg-[#2a6fd6]')}/>})}</div>
+<div className="flex gap-3 text-[11px] text-[var(--mut)]"><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#2a6fd6] mr-1"/>Free</span><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-white/10 mr-1"/>Reserved</span><span><i className="inline-block h-2.5 w-2.5 rounded-sm bg-[#edbb00] mr-1"/>Yours</span></div></>}
+{seats.length>0&&<div className="rounded-xl bg-white/5 p-3 text-sm space-y-1">{seats.map((s:any)=><div key={s.k} className="flex justify-between"><span>{label(s.id)} · R{s.r+1} S{s.s+1}</span><span>{eur(price(s.id))}</span></div>)}<div className="flex justify-between border-t border-white/10 pt-1 font-semibold"><span>{seats.length} seat{seats.length>1?'s':''} (max 6)</span><span>{eur(sub)}</span></div></div>}
+<div className="grid grid-cols-2 gap-2"><Btn alt onClick={seeSeat} dis={!sel&&!seats.length}>View from seat</Btn><Btn onClick={()=>setStep(2)} dis={!seats.length}>Continue</Btn></div>
+<button onClick={()=>setStep(0)} className="text-xs text-[var(--mut)] underline">← Change match</button></div>}
+{step===2&&<div className="space-y-3"><h2 className="h text-2xl font-bold">Checkout</h2>
+<input placeholder="Full name" value={f.name} onChange={(e:any)=>setF({...f,name:e.target.value})}/><input placeholder="Email" value={f.email} onChange={(e:any)=>setF({...f,email:e.target.value})}/><input placeholder="Card number (demo — nothing is charged)" inputMode="numeric" value={f.card} onChange={(e:any)=>setF({...f,card:e.target.value})}/>
+<div className="rounded-xl bg-white/5 p-3 text-sm space-y-1"><div className="flex justify-between"><span>Tickets ({seats.length})</span><span>{eur(sub)}</span></div><div className="flex justify-between"><span>Service fee</span><span>{eur(fee)}</span></div><div className="flex justify-between border-t border-white/10 pt-1 font-semibold text-[#edbb00]"><span>Total</span><span>{eur(sub+fee)}</span></div></div>
+<Btn onClick={pay} dis={!ok}>Pay {eur(sub+fee)} (demo)</Btn><Btn alt onClick={()=>setStep(1)}>Back</Btn></div>}
+{step===3&&<div className="space-y-3"><h2 className="h text-2xl font-bold text-[#edbb00]">Booking confirmed</h2><div className="text-sm text-[var(--mut)]">Reference <b className="text-white">{code}</b> · confirmation would be sent to {f.email}</div>
+{seats.map((s:any)=><div key={s.k} className="flex gap-3 rounded-xl bg-gradient-to-r from-[#004d98]/60 to-[#a50044]/60 p-3"><div className="grid grid-cols-7 gap-px h-16 w-16 shrink-0 bg-white p-1 rounded">{Array.from({length:49}).map((_,i)=><i key={i} className={h(code+s.k+i)>.5?'bg-black':'bg-white'}/>)}</div>
+<div className="text-sm"><div className="h text-lg font-bold">FC Barcelona vs {m.away}</div><div>{label(s.id)}</div><div className="text-xs text-white/70">Row {s.r+1} · Seat {s.s+1} · {m.date}</div></div></div>)}
+<Btn onClick={()=>{setF({name:'',email:'',card:''});setStep(0);go('Overview')}}>Book another match</Btn></div>}
+</M.div></AP>
+</aside></div>}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
